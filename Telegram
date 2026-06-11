@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telegram Countdown Mini App</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    
+    <style>
+        /* Map Telegram Theme Variables to CSS */
+        :root {
+            --bg-color: var(--tg-theme-bg-color, #ffffff);
+            --text-color: var(--tg-theme-text-color, #000000);
+            --hint-color: var(--tg-theme-hint-color, #707579);
+            --button-color: var(--tg-theme-button-color, #2481cc);
+            --button-text-color: var(--tg-theme-button-text-color, #ffffff);
+            --secondary-bg-color: var(--tg-theme-secondary-bg-color, #f4f4f5);
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        .tg-input {
+            background-color: var(--secondary-bg-color);
+            color: var(--text-color);
+            border: 1px solid var(--hint-color);
+        }
+
+        .tg-card {
+            background-color: var(--secondary-bg-color);
+        }
+
+        .progress-ring__circle {
+            transition: stroke-dashoffset 0.35s;
+            transform: rotate(-90deg);
+            transform-origin: 50% 50%;
+        }
+    </style>
+</head>
+<body class="p-4 min-h-screen flex flex-col justify-between">
+
+    <div class="w-full max-w-md mx-auto space-y-6 flex-grow flex flex-col justify-start">
+        
+        <div class="space-y-4">
+            <div>
+                <label class="block text-sm font-medium mb-1 opacity-80">Event Name</label>
+                <input type="text" id="eventName" placeholder="New Year, Birthday, Launch..." 
+                       class="w-full p-3 rounded-xl tg-input focus:outline-none focus:ring-2 focus:ring-[var(--button-color)]">
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1 opacity-80">Target Date & Time</label>
+                <input type="datetime-local" id="targetDate" 
+                       class="w-full p-3 rounded-xl tg-input focus:outline-none focus:ring-2 focus:ring-[var(--button-color)]">
+            </div>
+        </div>
+
+        <div id="statusBanner" class="hidden text-center text-xl font-bold py-3 px-4 rounded-xl text-white bg-green-500 animate-pulse">
+            Event Started! 🎉
+        </div>
+
+        <div class="flex justify-center items-center my-4">
+            <div class="relative w-40 h-40">
+                <svg class="w-full h-full">
+                    <circle class="opacity-20" stroke="var(--hint-color)" stroke-width="8" fill="transparent" r="70" cx="80" cy="80"/>
+                    <circle id="progressCircle" class="progress-ring__circle" stroke="var(--button-color)" stroke-width="8" stroke-dasharray="439.8" stroke-dashoffset="0" stroke-linecap="round" fill="transparent" r="70" cx="80" cy="80"/>
+                </svg>
+                <div id="progressText" class="absolute inset-0 flex items-center justify-center text-lg font-semibold opacity-90">100%</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-4 gap-3 text-center">
+            <div class="tg-card p-3 rounded-xl shadow-xs">
+                <span id="days" class="block text-2xl font-bold">00</span>
+                <span class="text-xs opacity-60 uppercase tracking-wider">Days</span>
+            </div>
+            <div class="tg-card p-3 rounded-xl shadow-xs">
+                <span id="hours" class="block text-2xl font-bold">00</span>
+                <span class="text-xs opacity-60 uppercase tracking-wider">Hours</span>
+            </div>
+            <div class="tg-card p-3 rounded-xl shadow-xs">
+                <span id="minutes" class="block text-2xl font-bold">00</span>
+                <span class="text-xs opacity-60 uppercase tracking-wider">Mins</span>
+            </div>
+            <div class="tg-card p-3 rounded-xl shadow-xs">
+                <span id="seconds" class="block text-2xl font-bold">00</span>
+                <span class="text-xs opacity-60 uppercase tracking-wider">Secs</span>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Initialize Telegram WebApp
+        const tg = window.Telegram.WebApp;
+        tg.ready();
+        tg.expand();
+
+        let countdownInterval = null;
+        let totalDuration = 0;
+
+        // Configure Native Telegram Main Button
+        tg.MainButton.setText("START COUNTDOWN");
+        tg.MainButton.show();
+        tg.MainButton.onClick(() => {
+            startCountdown();
+        });
+
+        // DOM Element Cache
+        const eventNameInput = document.getElementById('eventName');
+        const targetDateInput = document.getElementById('targetDate');
+        const statusBanner = document.getElementById('statusBanner');
+        const progressCircle = document.getElementById('progressCircle');
+        const progressText = document.getElementById('progressText');
+        
+        const daysEl = document.getElementById('days');
+        const hoursEl = document.getElementById('hours');
+        const minutesEl = document.getElementById('minutes');
+        const secondsEl = document.getElementById('seconds');
+
+        // Set default minimum date context to right now
+        const now = new Date();
+        now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+        targetDateInput.min = now.toISOString().slice(0, 16);
+
+        function startCountdown() {
+            const targetTime = new Date(targetDateInput.value).getTime();
+            const currentTime = new Date().getTime();
+
+            if (!targetDateInput.value || targetTime <= currentTime) {
+                tg.showAlert("Please choose a valid future date and time!");
+                return;
+            }
+
+            // Clear any active timers
+            if (countdownInterval) clearInterval(countdownInterval);
+            
+            // Hide any previous active status layouts
+            statusBanner.classList.add('hidden');
+
+            // Set total baseline duration for the progress wheel
+            totalDuration = targetTime - currentTime;
+
+            // Trigger success haptic vibration via Telegram SDK
+            if (tg.HapticFeedback) {
+                tg.HapticFeedback.notificationOccurred('success');
+            }
+
+            // Execute loop immediately then run on interval
+            updateTimer(targetTime);
+            countdownInterval = setInterval(() => updateTimer(targetTime), 1000);
+        }
+
+        function updateTimer(targetTime) {
+            const now = new Date().getTime();
+            const ms = targetTime - now;
+
+            if (ms <= 0) {
+                clearInterval(countdownInterval);
+                
+                // Set explicit zero state UI
+                daysEl.innerText = "00";
+                hoursEl.innerText = "00";
+                minutesEl.innerText = "00";
+                secondsEl.innerText = "00";
+                
+                setProgress(0);
+                
+                // Reveal the Event Header Banner
+                const customName = eventNameInput.value.trim() || "Event";
+                statusBanner.innerText = `${customName} Started! 🎉`;
+                statusBanner.classList.remove('hidden');
+                return;
+            }
+
+            // Core Countdown Conversions
+            const days = Math.floor(ms / (1000 * 60 * 60 * 24));
+            const hours = Math.floor((ms % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+            const minutes = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((ms % (1000 * 60)) / 1000);
+
+            // Print values into layout UI nodes
+            daysEl.innerText = String(days).padStart(2, '0');
+            hoursEl.innerText = String(hours).padStart(2, '0');
+            minutesEl.innerText = String(minutes).padStart(2, '0');
+            secondsEl.innerText = String(seconds).padStart(2, '0');
+
+            // Manage progress bar calculations
+            const percentageLeft = (ms / totalDuration) * 100;
+            setProgress(percentageLeft);
+        }
+
+        function setProgress(percent) {
+            const circleRadius = 70;
+            const circumference = 2 * Math.PI * circleRadius; // ~439.82
+            const offset = circumference - (percent / 100 * circumference);
+            progressCircle.style.strokeDashoffset = offset;
+            progressText.innerText = `${Math.ceil(percent)}%`;
+        }
+    </script>
+</body>
+</html>
